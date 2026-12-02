@@ -7,6 +7,8 @@ import pyarrow.parquet as pq
 
 METADATA_KEY = b"multilabel_genus_cols"
 
+BEE_FAMILIES = ["Apidae", "Andrenidae", "Colletidae", "Halictidae", "Megachilidae", "Melittidae"]
+
 
 def build_multi_label_genus_dataset(
     parquet_path: Path | str = Path("data") / "processed" / "bees.parquet",
@@ -16,16 +18,23 @@ def build_multi_label_genus_dataset(
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
 
     """
-    Build multi-label plant genus targets assuming:
-      - source* columns = bee
-      - target* columns = plant
+    Build multi-label plant genus targets.
+    The bee can be on either side of the interaction, so the bee and plant
+    columns are taken from whichever side holds the bee family.
     """
     df = pd.read_parquet(Path(parquet_path)).copy()
 
-    df["bee_species"] = df["sourceTaxonName"]
-    df["bee_genus"] = df["sourceTaxonGenusName"]
-    df["bee_family"] = df["sourceTaxonFamilyName"]
-    df["plant_genus"] = df["targetTaxonGenusName"]
+    #keep rows where exactly one side is a bee, and note which side it is
+    src_is_bee = df["sourceTaxonFamilyName"].isin(BEE_FAMILIES)
+    tgt_is_bee = df["targetTaxonFamilyName"].isin(BEE_FAMILIES)
+    df = df[src_is_bee ^ tgt_is_bee].copy()
+    src_is_bee = src_is_bee.loc[df.index]
+
+    #take the bee columns from the bee side and the plant genus from the other side
+    df["bee_species"] = df["sourceTaxonName"].where(src_is_bee, df["targetTaxonName"])
+    df["bee_genus"] = df["sourceTaxonGenusName"].where(src_is_bee, df["targetTaxonGenusName"])
+    df["bee_family"] = df["sourceTaxonFamilyName"].where(src_is_bee, df["targetTaxonFamilyName"])
+    df["plant_genus"] = df["targetTaxonGenusName"].where(src_is_bee, df["sourceTaxonGenusName"])
 
     df = df.dropna(
         subset=["bee_species", "plant_genus", "eventDate", "decimalLatitude", "decimalLongitude"]
